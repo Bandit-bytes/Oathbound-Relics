@@ -1,6 +1,8 @@
 package net.bandit.oathboundrelics.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.bandit.oathboundrelics.events.FabricEventBridge;
 import net.bandit.oathboundrelics.util.OathboundEnchantingUtil;
@@ -15,8 +17,6 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.List;
 
@@ -42,31 +42,34 @@ public abstract class EnchantmentMenuMixin {
         return FabricEventBridge.fireEnchantmentLevelSet(level, pos, cost);
     }
 
-    @Inject(
-            method = "getEnchantmentList(Lnet/minecraft/core/RegistryAccess;Lnet/minecraft/world/item/ItemStack;II)Ljava/util/List;",
-            at = @At("RETURN"),
-            cancellable = true
+    /**
+     * Applies the Branded over-enchant roll at both getEnchantmentList call sites: the preview
+     * (method_17411, the slotsChanged lambda) and the enchant itself (method_17410, the
+     * clickMenuButton lambda). Some mods (e.g. MoreJS) cancel getEnchantmentList on click and return
+     * the list cached during the preview, which skipped a RETURN injector, so the preview showed the
+     * over-level but the item got the vanilla one. The roll is seeded, so preview and result agree.
+     */
+    @WrapOperation(
+            method = {"method_17411", "method_17410"},
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/world/inventory/EnchantmentMenu;getEnchantmentList(Lnet/minecraft/core/RegistryAccess;Lnet/minecraft/world/item/ItemStack;II)Ljava/util/List;"
+            ),
+            require = 2
     )
-    private void oathbound$applySingleOvercapRoll(
+    private List<EnchantmentInstance> oathbound$applySingleOvercapRoll(
+            EnchantmentMenu menu,
             RegistryAccess registryAccess,
             ItemStack stack,
             int slot,
             int cost,
-            CallbackInfoReturnable<List<EnchantmentInstance>> cir
+            Operation<List<EnchantmentInstance>> original
     ) {
-        List<EnchantmentInstance> original = cir.getReturnValue();
-
-        if (original == null || original.isEmpty()) {
-            return;
+        List<EnchantmentInstance> list = original.call(menu, registryAccess, stack, slot, cost);
+        if (list == null || list.isEmpty()) {
+            return list;
         }
 
-        cir.setReturnValue(
-                OathboundEnchantingUtil.applySingleOvercapRoll(
-                        original,
-                        slot,
-                        cost,
-                        this.enchantmentSeed.get()
-                )
-        );
+        return OathboundEnchantingUtil.applySingleOvercapRoll(list, slot, cost, this.enchantmentSeed.get());
     }
 }
